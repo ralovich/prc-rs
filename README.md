@@ -20,6 +20,8 @@
 - [x] parsing AnaFaceTrimLoop
 - [x] parsing VertexColors
 - [x] parsing PRC_TYPE_SURF_Blend03
+- [x] parsing markup data
+- [ ] decoding markup data
 - [ ] decompression of compressed B-rep
 - [ ] B-rep tessellation
 - [x] C API for parsing/reading
