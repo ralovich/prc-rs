@@ -58,7 +58,7 @@ target_link_libraries(prc2json
 
 SET(ADDITIONAL_LIBS "")
 if (WIN32)
-  SET(ADDITIONAL_LIBS "ntdll;ws2_32;wininet;userenv")
+  SET(ADDITIONAL_LIBS "ntdll;ws2_32;wininet;userenv;Synchronization;")
 endif ()
 target_link_libraries(prc2json
   PRIVATE
