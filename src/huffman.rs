@@ -15,14 +15,6 @@ use std::fmt::Display;
 use std::io::Cursor;
 use std::{fmt, io};
 
-#[allow(unused)]
-fn byte_reverse(mut b: u8) -> u8 {
-    b = (b & 0xF0) >> 4 | (b & 0x0F) << 4;
-    b = (b & 0xCC) >> 2 | (b & 0x33) << 2;
-    b = (b & 0xAA) >> 1 | (b & 0x55) << 1;
-    b
-}
-
 pub fn write_huffman_from_element_array_i8<W: BitWrite + ?Sized>(
     w: &mut W,
     elements: &[i8],
@@ -770,16 +762,6 @@ pub fn huffman_decode_i16(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn bit_packing() {
-        assert_eq!(0x00, byte_reverse(0x00));
-        assert_eq!(0x01, byte_reverse(0x80));
-        assert_eq!(0x08, byte_reverse(0x10));
-        assert_eq!(0x0F, byte_reverse(0xF0));
-        assert_eq!(0xF0, byte_reverse(0x0F));
-        assert_eq!(0xFF, byte_reverse(0xFF));
-    }
 
     #[test]
     fn test_bits_equal() {

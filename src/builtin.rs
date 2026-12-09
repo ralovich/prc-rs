@@ -20,6 +20,7 @@ use std::io;
 use std::io::{Error, Seek, SeekFrom};
 
 use crate::io_check_limit;
+extern crate static_assertions as sa;
 
 pub fn have_bbox(bounding_box_behavior: i8) -> bool {
     let bf = PrcBodyBoundingBoxBehaviorBitField::from_bytes([bounding_box_behavior as u8]);
@@ -87,6 +88,7 @@ pub fn write_bits_u32<W: BitWrite + ?Sized>(
 pub struct Boolean {
     pub value: bool,
 }
+sa::const_assert_eq!(1, std::mem::size_of::<Boolean>());
 impl Boolean {
     pub fn from_reader<R: BitRead>(r: &mut R) -> io::Result<Self> {
         Ok(Self {
@@ -100,6 +102,11 @@ impl Boolean {
 impl From<bool> for Boolean {
     fn from(value: bool) -> Self {
         Boolean { value }
+    }
+}
+impl From<Boolean> for bool {
+    fn from(value: Boolean) -> Self {
+        value.value
     }
 }
 impl std::ops::Not for Boolean {
@@ -158,6 +165,7 @@ impl<'de> Deserialize<'de> for Boolean {
 pub struct Character {
     pub value: i8,
 }
+sa::const_assert_eq!(1, std::mem::size_of::<Character>());
 impl Character {
     pub fn from_reader<R: BitRead>(r: &mut R) -> io::Result<Self> {
         Ok(Self {
@@ -178,6 +186,7 @@ impl fmt::Debug for Character {
 pub struct UnsignedCharacter {
     pub value: u8,
 }
+sa::const_assert_eq!(1, std::mem::size_of::<UnsignedCharacter>());
 impl UnsignedCharacter {
     pub fn from_reader<R: BitRead>(r: &mut R) -> io::Result<Self> {
         Ok(Self {
@@ -198,6 +207,7 @@ impl fmt::Debug for UnsignedCharacter {
 pub struct UnsignedShort {
     pub value: u16,
 }
+sa::const_assert_eq!(2, std::mem::size_of::<UnsignedShort>());
 impl UnsignedShort {
     pub fn from_reader<R: BitRead>(r: &mut R) -> io::Result<Self> {
         let lo = read_bits(r, 8)?;
@@ -222,9 +232,15 @@ impl fmt::Debug for UnsignedShort {
 pub struct UnsignedInteger {
     pub value: u32,
 }
+sa::const_assert_eq!(4, std::mem::size_of::<UnsignedInteger>());
 impl From<u32> for UnsignedInteger {
     fn from(i: u32) -> Self {
         UnsignedInteger { value: i }
+    }
+}
+impl From<usize> for UnsignedInteger {
+    fn from(i: usize) -> Self {
+        UnsignedInteger { value: i as u32 }
     }
 }
 impl UnsignedInteger {
@@ -478,6 +494,7 @@ impl fmt::Debug for String {
 pub struct Integer {
     pub value: i32,
 }
+sa::const_assert_eq!(4, std::mem::size_of::<Integer>());
 impl From<i32> for Integer {
     fn from(i: i32) -> Self {
         Integer { value: i }
@@ -532,6 +549,7 @@ impl fmt::Debug for Integer {
 pub struct Double {
     pub value: f64,
 }
+sa::const_assert_eq!(8, std::mem::size_of::<Double>());
 impl From<f64> for Double {
     fn from(i: f64) -> Self {
         Double { value: i }
@@ -670,7 +688,22 @@ impl fmt::Debug for UserData {
     }
 }
 
-/// Getnumberofbitsusedtostoreunsignedinteger in spec
+/// GetNumberOfBitsUsedToStoreUnsignedInteger in the spec
+/// BitCount in https://github.com/pdf-association/pdf-issues/issues/727
+/// Used only inside PRC_TYPE_TESS_3D_Compressed.normal_binary_data to read "reference_index".
+/// Mathematically incorrect results except for powers of 2, otherwise returns one greater.
+/// Ouch, this was painful to track down.
+pub fn get_number_of_bits_used_to_store_unsigned_integer_nbd(u_value: u32) -> u32 {
+    let mut u_nb_bit = 1;
+    let mut u_temp = 1;
+    while u_value > u_temp {
+        u_temp *= 2;
+        u_nb_bit += 1;
+    }
+    u_nb_bit
+}
+
+/// Not in spec! Used all over the place. Mathematically correct.
 pub fn get_number_of_bits_used_to_store_unsigned_integer(u: u32) -> u32 {
     let mut nb = 2;
     let mut tmp = 2;
@@ -680,6 +713,7 @@ pub fn get_number_of_bits_used_to_store_unsigned_integer(u: u32) -> u32 {
     }
     nb - 1
 }
+
 /// GetNumberOfBitsUsedToStoreInteger() in the spec
 fn get_number_of_bits_used_to_store_integer(i: i32) -> u32 {
     let u = i.unsigned_abs();
@@ -727,6 +761,27 @@ impl UnsignedIntegerWithVariableBitNumber {
 impl fmt::Debug for UnsignedIntegerWithVariableBitNumber {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{}", self.value)
+    }
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub struct UnsignedIntegerWithVariableBitNumberRev {
+    pub value: u32,
+}
+impl UnsignedIntegerWithVariableBitNumberRev {
+    pub fn from_reader<R: BitRead>(r: &mut R, num_bits: u32) -> io::Result<Self> {
+        if num_bits >= 30 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Too many bits for UnsignedIntegerWithVariableBitNumberRev!",
+            ));
+        }
+        let mut value = 0u32;
+        for u in 0..num_bits {
+            let b: u32 = ((read_bits(r, 1)? as u8) & 0x01) as u32;
+            value |= b << u;
+        }
+        Ok(Self { value })
     }
 }
 
@@ -1187,12 +1242,9 @@ impl ShortArray {
             r.position_in_bits()?
         );
 
-        Self::from_reader1(r, num_bits_per_elem)
-    }
-    pub fn from_reader1<R: BitRead>(r: &mut R, num_bits_per_elem: u8) -> io::Result<Self> {
         let has_is_compressed_bit: bool = true;
         let is_compressed_dv: bool = true;
-        let sign_extend: bool = true;
+        let sign_extend: bool = false;
         Self::from_reader2(
             r,
             num_bits_per_elem,
@@ -1225,7 +1277,7 @@ impl ShortArray {
     ) -> std::io::Result<()> {
         let has_is_compressed_bit: bool = true;
         let is_compressed_dv: bool = true;
-        let sign_extend: bool = true;
+        let sign_extend: bool = false;
         self.to_writer2(
             w,
             num_bits_per_elem,
@@ -1767,9 +1819,6 @@ impl UncompressedBoolArray {
             r.position_in_bits()?
         );
 
-        Self::from_reader1(r, length)
-    }
-    pub fn from_reader1<R: BitRead>(r: &mut R, length: u32) -> io::Result<Self> {
         //println!("UncompressedBoolArray: {}", length);
         io_check_limit!(length, crate::limits::MAX_NUM_ARRAY_ELEMENTS);
         let mut a: Vec<bool> = Vec::with_capacity(length as usize);
@@ -1785,6 +1834,18 @@ impl UncompressedBoolArray {
             write_bits(w, *au as u8, 1)?;
         }
         Ok(())
+    }
+    /// Turn the boolean array into a one-bit-per-bool binary array. One that may be read by
+    /// any of the bit-readers.
+    pub fn to_bin_stream(&self) -> std::io::Result<Vec<u8>> {
+        let mut bytes: Vec<u8> = vec![];
+        const ENDIAN: bitstream_io::BigEndian = bitstream_io::BigEndian;
+        let mut w = bitstream_io::BitWriter::endian(&mut bytes, ENDIAN);
+        for b in self.a.iter() {
+            w.write_bit(*b)?;
+        }
+        crate::test_common::fill_partial_byte_at_end(&mut w, false)?;
+        Ok(bytes)
     }
 }
 impl fmt::Debug for UncompressedBoolArray {
@@ -3061,16 +3122,20 @@ mod tests {
                 a: vec![8, 5126, 1, 0, 5127, 5125, -256, -256, -257],
             };
             let num_bits_per_elem = 14;
+            let sign_extend = true;
 
             {
                 let mut w = BitWriter::endian(&mut bytes, ENDIAN);
-                ca.to_writer(&mut w, num_bits_per_elem).unwrap();
+                ca.to_writer2(&mut w, num_bits_per_elem, true, true, sign_extend)
+                    .unwrap();
                 fill_partial_byte_at_end(&mut w, false)
                     .expect("failed to fill partial byte at end");
             }
 
             let mut r = BitReader::endian(Cursor::new(&bytes), ENDIAN);
-            let read_ca = ShortArray::from_reader(&mut r, num_bits_per_elem).unwrap();
+            let read_ca =
+                ShortArray::from_reader2(&mut r, num_bits_per_elem, true, true, sign_extend)
+                    .unwrap();
             assert_eq!(ca, read_ca);
         }
         {
@@ -3158,5 +3223,62 @@ mod tests {
         assert!(have_bbox(2));
         assert!(have_bbox(3));
         assert!(!have_bbox(4))
+    }
+
+    #[test]
+    fn test_gen_number_of_bits() {
+        assert_eq!(1, get_number_of_bits_used_to_store_unsigned_integer_nbd(0));
+        assert_eq!(1, get_number_of_bits_used_to_store_unsigned_integer_nbd(1));
+        assert_eq!(2, get_number_of_bits_used_to_store_unsigned_integer_nbd(2));
+        assert_eq!(3, get_number_of_bits_used_to_store_unsigned_integer_nbd(3));
+        assert_eq!(3, get_number_of_bits_used_to_store_unsigned_integer_nbd(4));
+        assert_eq!(4, get_number_of_bits_used_to_store_unsigned_integer_nbd(5));
+        assert_eq!(4, get_number_of_bits_used_to_store_unsigned_integer_nbd(6));
+        assert_eq!(4, get_number_of_bits_used_to_store_unsigned_integer_nbd(7));
+        assert_eq!(4, get_number_of_bits_used_to_store_unsigned_integer_nbd(8));
+        assert_eq!(5, get_number_of_bits_used_to_store_unsigned_integer_nbd(9));
+        assert_eq!(5, get_number_of_bits_used_to_store_unsigned_integer_nbd(10));
+        assert_eq!(5, get_number_of_bits_used_to_store_unsigned_integer_nbd(11));
+        assert_eq!(5, get_number_of_bits_used_to_store_unsigned_integer_nbd(12));
+        assert_eq!(5, get_number_of_bits_used_to_store_unsigned_integer_nbd(13));
+        assert_eq!(5, get_number_of_bits_used_to_store_unsigned_integer_nbd(14));
+        assert_eq!(5, get_number_of_bits_used_to_store_unsigned_integer_nbd(15));
+        assert_eq!(5, get_number_of_bits_used_to_store_unsigned_integer_nbd(16));
+        assert_eq!(6, get_number_of_bits_used_to_store_unsigned_integer_nbd(17));
+
+        assert_eq!(1, get_number_of_bits_used_to_store_unsigned_integer(0));
+        assert_eq!(1, get_number_of_bits_used_to_store_unsigned_integer(1));
+        assert_eq!(2, get_number_of_bits_used_to_store_unsigned_integer(2));
+        assert_eq!(2, get_number_of_bits_used_to_store_unsigned_integer(3));
+        assert_eq!(3, get_number_of_bits_used_to_store_unsigned_integer(4));
+        assert_eq!(3, get_number_of_bits_used_to_store_unsigned_integer(5));
+        assert_eq!(3, get_number_of_bits_used_to_store_unsigned_integer(6));
+        assert_eq!(3, get_number_of_bits_used_to_store_unsigned_integer(7));
+        assert_eq!(4, get_number_of_bits_used_to_store_unsigned_integer(8));
+        assert_eq!(4, get_number_of_bits_used_to_store_unsigned_integer(9));
+        assert_eq!(4, get_number_of_bits_used_to_store_unsigned_integer(10));
+        assert_eq!(4, get_number_of_bits_used_to_store_unsigned_integer(11));
+        assert_eq!(4, get_number_of_bits_used_to_store_unsigned_integer(12));
+        assert_eq!(4, get_number_of_bits_used_to_store_unsigned_integer(13));
+        assert_eq!(4, get_number_of_bits_used_to_store_unsigned_integer(14));
+        assert_eq!(4, get_number_of_bits_used_to_store_unsigned_integer(15));
+        assert_eq!(5, get_number_of_bits_used_to_store_unsigned_integer(16));
+        assert_eq!(5, get_number_of_bits_used_to_store_unsigned_integer(17));
+
+        for val in [
+            3, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+            29, 30, 31, 33, 34, 35, 63, 65,
+        ] {
+            assert_eq!(
+                get_number_of_bits_used_to_store_unsigned_integer(val) + 1,
+                get_number_of_bits_used_to_store_unsigned_integer_nbd(val)
+            );
+        }
+        for val in [0, 1, 2, 4, 8, 16, 32, 64] {
+            assert_eq!(
+                get_number_of_bits_used_to_store_unsigned_integer(val),
+                get_number_of_bits_used_to_store_unsigned_integer_nbd(val)
+            );
+        }
     }
 }

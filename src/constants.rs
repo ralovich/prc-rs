@@ -383,7 +383,7 @@ impl TryFrom<CompressedEntityType> for PrcCompressedCurveType {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, TryFromPrimitive)]
 pub enum PrcTessellationFlags {
     PRC_FACETESSDATA_Polyface = 0x0001,
-    PRC_FACETESSDATA_Triangle = 0x0002,
+    PRC_FACETESSDATA_Triangle = 0x0002, // n_x v_x n_y v_y n_z v_z
     PRC_FACETESSDATA_TriangleFan = 0x0004,
     PRC_FACETESSDATA_TriangleStrip = 0x0008,
     PRC_FACETESSDATA_PolyfaceOneNormal = 0x0010,
@@ -391,7 +391,7 @@ pub enum PrcTessellationFlags {
     PRC_FACETESSDATA_TriangleFanOneNormal = 0x0040,
     PRC_FACETESSDATA_TriangleStripOneNormal = 0x0080,
     PRC_FACETESSDATA_PolyfaceTextured = 0x0100,
-    PRC_FACETESSDATA_TriangleTextured = 0x0200,
+    PRC_FACETESSDATA_TriangleTextured = 0x0200, // 512 n_x tc_x v_x n_y tc_y v_y n_z tc_z v_z
     PRC_FACETESSDATA_TriangleFanTextured = 0x0400,
     PRC_FACETESSDATA_TriangleStripTextured = 0x0800,
     PRC_FACETESSDATA_PolyfaceOneNormalTextured = 0x1000,
@@ -453,4 +453,41 @@ pub enum KnotKind {
     Uniform,
     Unknown,
     PseudoUniform,
+}
+
+#[allow(clippy::enum_variant_names)]
+pub enum PRC_TYPE_TESS_MarkupFlags {
+    PRC_MARKUP_IsMatrix = 0x08000000,
+    PRC_MARKUP_IsExtraData = 0x04000000,
+    PRC_MARKUP_IntegerMask = 0x000FFFFF,
+    PRC_MARKUP_ExtraDataType = 0x03E00000,
+}
+
+pub enum MarkupEntityCodes {
+    Pattern = 0,
+    Picture = 1,
+    Triangles = 2,
+    Quads = 3,
+    Face_view_model = 6, // In this mode, all the drawing entities are parallel to the screen (billboard). The point given in the doubles corresponds to the origin of the new coordinate system in which entries are drawn parallel to the screen.
+    Frame_draw_model = 7, // In this mode, all the drawing entities are given in 2‐dimensional space. The point given in the doubles corresponds to a 3D point projected onto the screen, providing the origin of the 2‐dimensional coordinate system in which to draw (viewport).
+    Fixed_Size_Model = 8, // In this mode, all the drawing entities are drawn at a fixed size, independent of zoom. The point given in the doubles corresponds to the origin of the new coordinate system in which to draw at fixed size.
+    Symbol = 9,
+    Cylinder = 10,
+    Color = 11,
+    Line_stipple = 12,
+    Font = 13,
+    Text = 14,
+    Point = 15,
+    Polygon = 16,
+    Line_width = 17,
+}
+
+#[allow(clippy::enum_variant_names)]
+pub enum MarkupTessellationBehavior {
+    PRC_MARKUP_IsHidden = 0x01,
+    PRC_MARKUP_HasFrame = 0x02,
+    PRC_MARKUP_IsNotModifiable = 0x04,
+    PRC_MARKUP_IsZoomable = 0x08,
+    PRC_MARKUP_IsOnTop = 0x10,
+    PRC_MARKUP_IsFlipable = 0x20,
 }

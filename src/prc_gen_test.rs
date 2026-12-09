@@ -5,6 +5,532 @@
 // SPDX-FileCopyrightText: Copyright Kristóf Ralovich (C) 2025-2026. All rights reserved.
 //
 
+/// Helpers and tests for auto-generated types.
+/// TODO: rename to prc_gen_helpers.rs
+use crate::constants::{MarkupEntityCodes, PRC_TYPE_TESS_MarkupFlags};
+use crate::function;
+use crate::prc_gen::{
+    CompressedCurve_idConcrete, PRC_TYPE_TOPO_Body_idConcrete, PRC_TYPE_TOPO_idConcrete,
+};
+use crate::ren_prim::Color;
+use crate::ren_prim::RenPrimLineStrip;
+use crate::ren_prim::RenderingPrimitive;
+use crate::vec3::Vec3;
+use log::{debug, info};
+use measure_time::debug_time;
+use std::fmt::{Display, Formatter};
+
+impl Display for crate::prc_gen::Name {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        if let Some(name) = &self.name {
+            write!(f, "{}", name.value)
+        } else {
+            write!(f, "")
+        }
+    }
+}
+
+impl crate::prc_gen::PtrCurve {
+    pub fn count_breps(&self) -> usize {
+        0
+    }
+}
+impl crate::prc_gen::PtrSurface {
+    pub fn count_breps(&self) -> usize {
+        0
+    }
+}
+impl crate::prc_gen::PtrTopology {
+    pub fn count_breps(&self) -> usize {
+        if let Some(topo) = &self.topo {
+            return match &topo.id_concrete {
+                PRC_TYPE_TOPO_idConcrete::mv(_mv) => 1,
+                PRC_TYPE_TOPO_idConcrete::uv(_uv) => 1,
+                PRC_TYPE_TOPO_idConcrete::f(f) => {
+                    f.surface_geometry.count_breps()
+                        + f.loops.iter().fold(0usize, |acc, t| acc + t.count_breps())
+                }
+                PRC_TYPE_TOPO_idConcrete::s(s) => s
+                    .faces
+                    .iter()
+                    .fold(0usize, |acc, fis| acc + fis.face.count_breps()),
+                PRC_TYPE_TOPO_idConcrete::c(c) => {
+                    c.shells.iter().fold(0usize, |acc, s| acc + s.count_breps())
+                }
+                _ => 0usize,
+            };
+        }
+        0usize
+    }
+}
+impl crate::prc_gen::RefOrCompressedCurve {
+    pub fn count_breps(&self) -> usize {
+        let mut num_breps = 0usize;
+        if let Some(cc) = &self.compressed_curve {
+            num_breps += cc.count_breps();
+        }
+        if let Some(_r) = self.index_compressed_curve {
+            // FIXME: need to be able to look up ref{_c.curves.iter().fold(0size, |acc, r| acc + r.compressed_curve)}
+            //num_breps +=
+        }
+        num_breps
+    }
+}
+impl crate::prc_gen::CompressedCurve {
+    pub fn count_breps(&self) -> usize {
+        match &self.id_concrete {
+            CompressedCurve_idConcrete::line(_l) => 1,
+            CompressedCurve_idConcrete::circ(_c) => {
+                let mut num_breps = 0usize;
+                if let Some(_gc) = _c.general_circle {
+                    num_breps += 1;
+                }
+                if let Some(_pc) = _c.particular_circle {
+                    num_breps += 1;
+                }
+                num_breps
+            }
+            CompressedCurve_idConcrete::bspl(_b) => 1,
+            CompressedCurve_idConcrete::compcrv(_c) => _c
+                .curves
+                .iter()
+                .fold(0usize, |acc, r| acc + r.count_breps()),
+            CompressedCurve_idConcrete::ellipse(_e) => 1,
+            _ => 0,
+        }
+    }
+}
+impl crate::prc_gen::ContentCompressedFace {
+    pub fn count_breps(&self) -> usize {
+        if self.ana_face.is_some() {
+            //self.ana_face.unwrap().trim_loop.unwrap()[0].curves[0].compressed_curve.unwrap().id_concrete
+        }
+        0
+    }
+}
+impl crate::prc_gen::PRC_TYPE_ASM_FileStructureGeometry {
+    pub fn count_breps(&self) -> usize {
+        let mut num_breps = 0usize;
+        for tc in self.exact_geometry.topo_contexts.iter() {
+            for b in tc.bodies.iter() {
+                match &b.id_concrete {
+                    PRC_TYPE_TOPO_Body_idConcrete::topo_bd(bd) => {
+                        for c in bd.connex.iter() {
+                            num_breps += c.count_breps();
+                        }
+                    }
+                    PRC_TYPE_TOPO_Body_idConcrete::topo_bdc(bdc) => {
+                        if let Some(cs) = &bdc.single {
+                            for c in &cs.faces {
+                                match &c.id_concrete {
+                                    crate::prc_gen::CompressedFace_idConcrete::ip(ip) => {
+                                        num_breps += ip.face.count_breps();
+                                    }
+                                    crate::prc_gen::CompressedFace_idConcrete::icy(icy) => {
+                                        num_breps += icy.face.count_breps();
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    _ => num_breps += 0,
+                }
+            }
+        }
+        num_breps
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Matrix4x4 {
+    pub a: [f64; 16],
+}
+impl Matrix4x4 {
+    pub fn identity() -> Self {
+        let mut rv = Matrix4x4 { a: [0.0; 16] };
+        rv.a[0] = 1.0;
+        rv.a[5] = 1.0;
+        rv.a[10] = 1.0;
+        rv.a[15] = 1.0;
+        rv
+    }
+    fn mult(a: &Matrix4x4, b: &Matrix4x4) -> Matrix4x4 {
+        let mut rv = Matrix4x4 { a: [0.0; 16] };
+        for i in 0..4 {
+            for j in 0..4 {
+                rv.a[i * 4 + j] = 0.0;
+                for k in 0..4 {
+                    rv.a[i * 4 + j] += a.a[i * 4 + k] * b.a[k * 4 + j];
+                }
+            }
+        }
+        rv
+    }
+}
+impl Default for Matrix4x4 {
+    fn default() -> Self {
+        Matrix4x4::identity()
+    }
+}
+
+#[derive(Clone, Default)]
+struct MarkupGraphicsState {
+    pub mat: Matrix4x4,
+    pub line_width: Option<f64>,
+    //pub color_id: Option<usize>,
+    pub line_stipple_id: Option<usize>,
+    //pub font_id: Option<usize>,
+}
+
+impl crate::prc_gen::PRC_TYPE_TESS_Markup {
+    fn next_code(&self, cursor: &mut usize) -> std::io::Result<u32> {
+        if self.code_numbers.len() > *cursor {
+            let rv = self.code_numbers[*cursor].value;
+            *cursor += 1;
+            Ok(rv)
+        } else {
+            Err(std::io::ErrorKind::NotFound.into())
+        }
+    }
+    fn next_double(&self, cursor: &mut usize) -> std::io::Result<f64> {
+        if self.tessellation_coordinates.coordinates.len() > *cursor {
+            let rv = self.tessellation_coordinates.coordinates[*cursor].value;
+            *cursor += 1;
+            Ok(rv)
+        } else {
+            Err(std::io::ErrorKind::NotFound.into())
+        }
+    }
+    fn next_point(&self, cursor: &mut usize) -> std::io::Result<[f64; 3]> {
+        let x = self.next_double(&mut *cursor)?;
+        let y = self.next_double(&mut *cursor)?;
+        let z = self.next_double(&mut *cursor)?;
+        Ok([x, y, z])
+    }
+    // TODO: rename to extract_primitives()
+    pub fn decode(&self) -> std::io::Result<Vec<RenderingPrimitive>> {
+        debug_time!("{}", function!());
+
+        let mut code_id = 0usize; // cursor, tracks progression in self.code_numbers
+        let mut double_id = 0usize; // cursor, tracks progression in self.tessellation_coordinates.coordinates
+        let mut stack = Vec::<MarkupGraphicsState>::new();
+        stack.push(MarkupGraphicsState::default());
+
+        // NOTE: logic would be broken if nested
+        let mut inside_face_view_model = false;
+        let mut inside_frame_draw_model = false;
+        let mut inside_fixed_size_model = false;
+
+        let mut current_color_id = 0usize;
+
+        let mut prims = Vec::<RenderingPrimitive>::new();
+        while code_id < self.code_numbers.len() {
+            let code = self.next_code(&mut code_id)?;
+            let num_inner_codes = code & PRC_TYPE_TESS_MarkupFlags::PRC_MARKUP_IntegerMask as u32;
+            let num_doubles = self.next_code(&mut code_id)?;
+            // Each entity has at least two codes. The first code contains the entity type and the number of specific
+            // inner codes. The second code is the number of doubles (coordinates) for this entity. These doubles are
+            // located in the coordinates array.
+            if code & PRC_TYPE_TESS_MarkupFlags::PRC_MARKUP_IsMatrix as u32 != 0 {
+                if num_doubles != 0 {
+                    let mut m: Matrix4x4 = Matrix4x4 { a: [0.0; 16] };
+                    for element in m.a.iter_mut() {
+                        *element = self.next_double(&mut double_id)?;
+                    }
+                    info!("+m {} {} {:?}", num_inner_codes, num_doubles, m);
+                    let mut new_state = (*stack.last().unwrap()).clone();
+                    new_state.mat = m;
+                    stack.push(new_state);
+                } else {
+                    info!("-m end");
+                    assert_eq!(0, num_doubles);
+                    assert_eq!(0, num_inner_codes);
+                    stack.pop();
+                }
+            } else if code & PRC_TYPE_TESS_MarkupFlags::PRC_MARKUP_IsExtraData as u32 != 0 {
+                let extra_data_type =
+                    (code & PRC_TYPE_TESS_MarkupFlags::PRC_MARKUP_ExtraDataType as u32) >> 21;
+                //info!("e {}", extra_data_type);
+                match extra_data_type {
+                    // TODO: MarkupEntityCodes::Pattern
+                    // TODO: MarkupEntityCodes::Picture
+                    val if val == MarkupEntityCodes::Triangles as u32 => {
+                        info!("tri {} {}", num_inner_codes, num_doubles);
+                        let num_points = num_doubles / 3;
+                        assert_eq!(num_doubles, num_points * 3);
+                        let mut points = Vec::new();
+                        for _j in 0..num_points {
+                            points.push(self.next_point(&mut double_id)?);
+                        }
+                        debug!("{:?}", points);
+                    }
+                    // TODO: MarkupEntityCodes::Quads
+                    val if val == MarkupEntityCodes::Face_view_model as u32 => {
+                        if !inside_face_view_model {
+                            if num_doubles != 0 {
+                                let pt = self.next_point(&mut double_id)?;
+                                info!(
+                                    "+fvm {} {} [{}]",
+                                    num_inner_codes,
+                                    num_doubles,
+                                    Vec3::from(pt)
+                                );
+                            } else {
+                                // Only seen this in ...stream-153.prc, wondering if this is not a miscoded "-fdm" ... otherwise the stack is not played back.
+                                info!("+fvm {} {}", num_inner_codes, num_doubles);
+                            }
+                        } else {
+                            info!("-fvm end");
+                            assert_eq!(0, num_inner_codes);
+                            assert_eq!(0, num_doubles);
+                        }
+                        inside_face_view_model = !inside_face_view_model;
+                    }
+                    val if val == MarkupEntityCodes::Frame_draw_model as u32 => {
+                        if !inside_frame_draw_model {
+                            let pt = self.next_point(&mut double_id)?;
+                            info!(
+                                "+fdm {} {} [{}]",
+                                num_inner_codes,
+                                num_doubles,
+                                Vec3::from(pt)
+                            );
+                        } else {
+                            info!("-fdm end");
+                            assert_eq!(0, num_inner_codes);
+                            assert_eq!(0, num_doubles);
+                        }
+                        inside_frame_draw_model = !inside_frame_draw_model;
+                    }
+                    val if val == MarkupEntityCodes::Fixed_Size_Model as u32 => {
+                        if !inside_fixed_size_model {
+                            let x = self.next_double(&mut double_id)?;
+                            let y = self.next_double(&mut double_id)?;
+                            let z = self.next_double(&mut double_id)?;
+                            info!(
+                                "+fsm {} {} [{}]",
+                                num_inner_codes,
+                                num_doubles,
+                                Vec3::new(x, y, z)
+                            );
+                        } else {
+                            info!("-fsm end");
+                            assert_eq!(0, num_inner_codes);
+                            assert_eq!(0, num_doubles);
+                        }
+                        inside_fixed_size_model = !inside_fixed_size_model;
+                    }
+                    val if val == MarkupEntityCodes::Symbol as u32 => {
+                        assert_eq!(num_doubles, 3);
+                        assert_eq!(num_inner_codes, 1);
+                        let x = self.next_double(&mut double_id)?;
+                        let y = self.next_double(&mut double_id)?;
+                        let z = self.next_double(&mut double_id)?;
+                        let pic_id = self.next_code(&mut code_id)?;
+                        info!("picture ref: {} [{}]", pic_id, Vec3::new(x, y, z));
+                    }
+                    val if val == MarkupEntityCodes::Cylinder as u32 => {
+                        assert_eq!(num_doubles, 3);
+                        assert_eq!(num_inner_codes, 0);
+                        let x = self.next_double(&mut double_id)?;
+                        let y = self.next_double(&mut double_id)?;
+                        let z = self.next_double(&mut double_id)?;
+                        info!("cylinder: [{}]", Vec3::new(x, y, z));
+                    }
+                    val if val == MarkupEntityCodes::Color as u32 => {
+                        assert_eq!(num_doubles, 0);
+                        assert_eq!(num_inner_codes, 1);
+                        let color_id = self.next_code(&mut code_id)? as usize;
+                        info!("color ref: {}", color_id);
+                        current_color_id = color_id;
+                    }
+                    val if val == MarkupEntityCodes::Line_stipple as u32 => {
+                        assert_eq!(num_doubles, 0);
+                        if num_inner_codes == 1 {
+                            assert_eq!(num_inner_codes, 1);
+                            let line_stipple_id = self.next_code(&mut code_id)? as usize;
+                            info!("+line stipple ref: {}", line_stipple_id);
+                            let mut new_state = (*stack.last().unwrap()).clone();
+                            new_state.mat = Matrix4x4::identity();
+                            new_state.line_stipple_id = Some(line_stipple_id);
+                            stack.push(new_state);
+                        } else {
+                            info!("-line stipple");
+                            stack.pop();
+                            assert_eq!(0, num_inner_codes);
+                        }
+                    }
+                    val if val == MarkupEntityCodes::Font as u32 => {
+                        assert_eq!(num_doubles, 0);
+                        assert_eq!(num_inner_codes, 1);
+                        let font_id = self.next_code(&mut code_id)?;
+                        info!("font ref: {}", font_id);
+                    }
+                    val if val == MarkupEntityCodes::Text as u32 => {
+                        assert_eq!(num_doubles, 2);
+                        assert_eq!(num_inner_codes, 1);
+                        let w = self.next_double(&mut double_id)?;
+                        let h = self.next_double(&mut double_id)?;
+                        let text_id = self.next_code(&mut code_id)?;
+                        info!("text ref: {} {}x{}", text_id, w, h);
+                    }
+                    val if val == MarkupEntityCodes::Point as u32 => {
+                        info!("point {} {}", num_inner_codes, num_doubles);
+                        assert_eq!(num_inner_codes, 0);
+                        let num_points = num_doubles / 3;
+                        assert_eq!(num_doubles, num_points * 3);
+                        let mut points = Vec::new();
+                        for _j in 0..num_points {
+                            let pt = self.next_point(&mut double_id)?;
+                            points.push(pt);
+                        }
+                        debug!("{:?}", points);
+                    }
+                    val if val == MarkupEntityCodes::Polygon as u32 => {
+                        info!("polygon {} {}", num_inner_codes, num_doubles);
+                        assert_eq!(num_inner_codes, 0);
+                        let num_points = num_doubles / 3;
+                        assert_eq!(num_doubles, num_points * 3);
+                        let mut points = Vec::new();
+                        for _j in 0..num_points {
+                            let pt = self.next_point(&mut double_id)?;
+                            points.push(pt);
+                        }
+                        debug!("{:?}", points);
+                    }
+                    val if val == MarkupEntityCodes::Line_width as u32 => {
+                        assert_eq!(num_inner_codes, 0);
+                        if num_doubles == 1 {
+                            let w = self.next_double(&mut double_id)?;
+                            info!("+line_width: {}", w);
+                            let mut new_state = (*stack.last().unwrap()).clone();
+                            new_state.mat = Matrix4x4::identity();
+                            new_state.line_width = Some(w);
+                            stack.push(new_state);
+                        } else {
+                            stack.pop();
+                            info!("-line_width");
+                            assert_eq!(0, num_doubles);
+                        }
+                    }
+                    _u => {
+                        return Err(std::io::Error::other(format!(
+                            "TODO: unimplemented tess markup: {}",
+                            _u
+                        )));
+                    }
+                }
+            } else {
+                // If none of these masks is set, the entity is a polyline
+                info!("polyline {} {}", num_inner_codes, num_doubles);
+                assert_eq!(0, num_inner_codes);
+                let num_points = num_doubles / 3;
+                assert_eq!(num_doubles, num_points * 3);
+                let mut points = Vec::<Vec3>::new();
+                for _j in 0..num_points {
+                    let pt = self.next_point(&mut double_id)?;
+                    points.push(pt.into());
+                }
+                debug!("{:?}", points);
+                prims.push(RenderingPrimitive::LineStrip(RenPrimLineStrip {
+                    points,
+                    line_width: 1.0, //stack.last().unwrap().line_width.unwrap(),
+                    rgb: Color::Ref(current_color_id),
+                    transform: Self::get_current_transform(&stack),
+                }));
+            }
+        }
+        assert_eq!(self.code_numbers.len(), code_id);
+        assert_eq!(self.tessellation_coordinates.coordinates.len(), double_id);
+        Ok(prims)
+    }
+    fn get_current_transform(stack: &[MarkupGraphicsState]) -> Matrix4x4 {
+        if stack.is_empty() {
+            return Matrix4x4::identity();
+        }
+        let mut mat = Matrix4x4::identity();
+        for s in stack.iter() {
+            mat = Matrix4x4::mult(&mat, &s.mat);
+        }
+        mat
+    }
+}
+
+#[derive(Debug, Copy, Clone)]
+pub struct BBox {
+    pub min: crate::vec3::Vec3,
+    pub max: crate::vec3::Vec3,
+}
+impl Default for BBox {
+    fn default() -> Self {
+        Self {
+            min: [-1.0, -1.0, -1.0].into(),
+            max: [1.0, 1.0, 1.0].into(),
+        }
+    }
+}
+impl BBox {
+    pub fn is_empty(&self) -> bool {
+        self.min[0] <= self.max[0] && self.min[1] <= self.max[1] && self.min[2] <= self.max[2]
+    }
+    pub fn add(&mut self, pt: crate::vec3::Vec3) {
+        self.min = crate::vec3::Vec3::min(&self.min, &pt);
+        self.max = crate::vec3::Vec3::max(&self.max, &pt);
+    }
+    pub fn union(&self, rhs: &Self) -> Self {
+        let min = crate::vec3::Vec3::min(&self.min, &rhs.min);
+        let max = crate::vec3::Vec3::max(&self.max, &rhs.max);
+        Self { min, max }
+    }
+}
+/// Axis-aligned bounding box
+pub trait Aabb {
+    fn compute(&self) -> BBox;
+}
+
+impl Aabb for crate::prc_gen::PRC_TYPE_TESS_3D {
+    fn compute(&self) -> BBox {
+        let mut aabb = BBox::default();
+        for i in 0..self.tessellation_coordinates.coordinates.len() / 3 {
+            let c = &self.tessellation_coordinates.coordinates;
+            let pt = [c[i * 3].value, c[i * 3 + 1].value, c[i * 3 + 2].value].into();
+            aabb.add(pt);
+        }
+        aabb
+    }
+}
+
+impl Aabb for crate::prc_gen::PRC_TYPE_TESS_3D_Wire {
+    fn compute(&self) -> BBox {
+        let mut aabb = BBox::default();
+        for i in 0..self.tessellation_coordinates.coordinates.len() / 3 {
+            let c = &self.tessellation_coordinates.coordinates;
+            let pt = [c[i * 3].value, c[i * 3 + 1].value, c[i * 3 + 2].value].into();
+            aabb.add(pt);
+        }
+        aabb
+    }
+}
+
+impl Aabb for crate::prc_gen::PRC_TYPE_TESS_Markup {
+    fn compute(&self) -> BBox {
+        BBox::default()
+    }
+}
+
+impl Aabb for crate::prc_gen::PRC_TYPE_TOPO_BrepData {
+    fn compute(&self) -> BBox {
+        BBox::default()
+    }
+}
+
+impl Aabb for crate::prc_gen::PRC_TYPE_TOPO_SingleWireBody {
+    fn compute(&self) -> BBox {
+        BBox::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::builtin;
@@ -16,17 +542,18 @@ mod tests {
     use bitstream_io::{BitReader, BitWriter};
     use std::io::Cursor;
 
+    use crate::function;
+    use crate::prc_gen_test::BBox;
+    use crate::prc_gen_test::Matrix4x4;
+
     const ENDIAN: bitstream_io::BigEndian = bitstream_io::BigEndian;
 
-    macro_rules! function {
-        () => {{
-            fn f() {}
-            fn type_name_of<T>(_: T) -> &'static str {
-                std::any::type_name::<T>()
-            }
-            let name = type_name_of(f);
-            &name[..name.len() - 3]
-        }};
+    #[test]
+    fn matlab() {
+        let a = Matrix4x4::identity();
+        let b = Matrix4x4::identity();
+        let c = Matrix4x4::mult(&a, &b);
+        assert_eq!(Matrix4x4::identity(), c);
     }
 
     #[test]
@@ -168,8 +695,9 @@ mod tests {
                 .tessellation_coordinates
                 .coordinates
                 .push(Double { value: 3.0 });
-            vpp.markup.number_of_codes.value = 1;
+            vpp.markup.number_of_codes.value = 2;
             vpp.markup.code_numbers.push(UnsignedInteger { value: 0 });
+            vpp.markup.code_numbers.push(UnsignedInteger { value: 3 });
             vpp.markup.number_of_text_strings.value = 1;
             vpp.markup.text_strings.push(crate::builtin::String {
                 value: "vpp markup".to_owned(),
@@ -268,7 +796,7 @@ mod tests {
             .attributes[0]
             .attributes[0]
             .title
-            .integer_title = Some(UnsignedInteger::from(500));
+            .integer_title = Some(UnsignedInteger::from(500u32));
         reference.global_data.ref_coords[0]
             .item_content
             .base
@@ -321,7 +849,7 @@ mod tests {
             let _ = reference.to_writer(&mut w, &mut ctx);
             fill_partial_byte_at_end(&mut w, false).expect("failed to fill partial byte at end");
         }
-        assert_eq!(bytes.len(), 163usize);
+        assert_eq!(bytes.len(), 165usize);
 
         let mut r = BitReader::endian(Cursor::new(&bytes), ENDIAN);
         let recovered = PRC_TYPE_ASM_FileStructureGlobals::from_reader(&mut r, &mut ctx).unwrap();
@@ -544,4 +1072,26 @@ mod tests {
 
     #[test]
     fn io_all_prc_structs() {}
+
+    #[test]
+    fn aabb() {
+        let aabb = BBox::default();
+        assert!(aabb.is_empty());
+
+        let a = BBox {
+            min: [0.0, 0.0, 0.0].into(),
+            max: [1.0, 1.0, 1.0].into(),
+        };
+        let b = BBox {
+            min: [-3.0, -3.0, -3.0].into(),
+            max: [-2.0, -2.0, -2.0].into(),
+        };
+        let u = a.union(&b);
+        assert_eq!(u.min[0], -3.0);
+        assert_eq!(u.min[1], -3.0);
+        assert_eq!(u.min[2], -3.0);
+        assert_eq!(u.max[0], 1.0);
+        assert_eq!(u.max[1], 1.0);
+        assert_eq!(u.max[2], 1.0);
+    }
 }

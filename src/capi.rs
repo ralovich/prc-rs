@@ -53,18 +53,7 @@ pub unsafe extern "C" fn prc_parse_to_json(
 
     let src_slice = unsafe { std::slice::from_raw_parts(src, src_len as usize) };
 
-    let opts: ParsingOptions = ParsingOptions {
-        verbose: true,
-        all: true,
-        globals: true,
-        tree: true,
-        tess: true,
-        geom: true,
-        extgeom: true,
-        schema: true,
-        modelfile: true,
-        dump_attachments: false,
-    };
+    let opts: ParsingOptions = ParsingOptions::default();
     let rv = prc_describe(src_slice, "capi.prc_parse_to_json.prc", &opts);
     match rv {
         Err(_) => {

@@ -1,5 +1,5 @@
 {
-  "json_schema_version": 20261028,
+  "json_schema_version": 20261106,
   "verread": 7094,
   "verauth": 8137,
   "uuid_file": [0,0,0,0],
@@ -800,7 +800,7 @@
                 ],
                 "number_of_wire_indices": 0,
                 "wire_indices": [],
-                "number_of_triangulated_indicies": 9,
+                "number_of_triangulated_indices": 9,
                 "triangulated_index_array": [
                   0,
                   0,

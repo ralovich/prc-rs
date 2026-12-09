@@ -1,8 +1,9 @@
-{"emacs": "-*- mode: rust; coding: utf-8-unix -*-",
+{"emacs": "-*- mode: json; coding: utf-8-unix -*-",
     "SPDX-License-Identifier": "MIT",
     "SPDX-FileCopyrightText": "Copyright Kristóf Ralovich (C) 2025-2026. All rights reserved.",
+    "canonical_location_of_latest_version": "https://github.com/ralovich/prc-rs/blob/main/src/prc.json",
     "prc_spec_version": 8137,
-    "json_schema_version": 20261028,
+    "json_schema_version": 20261106,
     "builtins": [
         "String",
         "Boolean",
@@ -1216,7 +1217,8 @@
                     },
                     {
                         "name": "markup",
-                        "data_type": "PRC_TYPE_TESS_Markup"
+                        "data_type": "PRC_TYPE_TESS_Markup",
+                        "on_set": "markup.decode()?"
                     }
                 ]
             },
@@ -1452,7 +1454,8 @@
                     },
                     {
                         "name": "root_index",
-                        "data_type": "UnsignedInteger"
+                        "data_type": "UnsignedInteger",
+                        "comment": "index of the root product occurence in the array of product occurrences within the PRC_TYPE_ASM_FileStructureTree"
                     },
                     {
                         "name": "product_occurrence_is_active",
@@ -1890,6 +1893,7 @@
                 ]
             },
             "ContentExtendedEntityReference": {
+                "comment": "Stores data to reference entities in remote product occurrences.",
                 "fields": [
                     {
                         "name": "content_entity_reference",
@@ -1908,6 +1912,7 @@
                 ]
             },
             "PRC_TYPE_MISC_MarkupLinkedItem": {
+                "comment": "Used to establish a cross reference between markup and geometry. It contains a reference to the geometry in a PRC file. It also includes a reference to the product occurrence to which the given instance of the geometry belongs.",
                 "gen_ctor": true,
                 "fields": [
                     {
@@ -1942,6 +1947,7 @@
                 ]
             },
             "PRC_TYPE_MKP_Leader": {
+                "comment": "Markups are linked to items, such as part geometry or assemblies. Markups may be attached to linked items by leaders (leader lines) for clarity. Basic type for a 3D markups leader. Leaders attach the markup annotation item to the annotation reference.",
                 "gen_ctor": true,
                 "bug": "https://github.com/pdf-association/pdf-issues/issues/698",
                 "fields": [
@@ -1983,6 +1989,7 @@
                 ]
             },
             "PRC_TYPE_MKP_Markup": {
+                "comment": "Basic type for simple markups. Each markup is defined by a type and a subtype.",
                 "gen_ctor": true,
                 "fields": [
                     {
@@ -2644,6 +2651,7 @@
                 ]
             },
             "PRC_TYPE_MKP_View": {
+                "comment": "3D markups can be grouped into views that are associated with planes in which markup annotations lie. A view contains an array of annotation entities. A view can also define visibilities and positions of entities.",
                 "fields": [
                     {
                         "name": "id",
@@ -2723,6 +2731,7 @@
                 ]
             },
             "PRC_TYPE_ASM_PartDefinition": {
+                "comment": "A part consists of: a bounding_box; The views field represents the views which can contain annotations or specific display parameters.",
                 "gen_ctor": true,
                 "fields": [
                     {
@@ -2838,6 +2847,7 @@
                 ]
             },
             "PRC_TYPE_ASM_ProductOccurrence": {
+                "comment": "A product occurrence defines an assembly tree.",
                 "fields": [
                     {
                         "name": "id",
@@ -3112,7 +3122,8 @@
                         "name": "line_attributes",
                         "data_type": "UnsignedInteger",
                         "is_vec": true,
-                        "size": "size_of_line_attributes.value"
+                        "size": "size_of_line_attributes.value",
+                        "comment": "line styles"
                     },
                     {
                         "name": "start_of_wire_data",
@@ -3240,14 +3251,14 @@
                         "size": "number_of_wire_indices.value"
                     },
                     {
-                        "name": "number_of_triangulated_indicies",
+                        "name": "number_of_triangulated_indices",
                         "data_type": "UnsignedInteger"
                     },
                     {
                         "name": "triangulated_index_array",
                         "data_type": "UnsignedInteger",
                         "is_vec": true,
-                        "size": "number_of_triangulated_indicies.value"
+                        "size": "number_of_triangulated_indices.value"
                     },
                     {
                         "name": "number_of_face_tessellation",
@@ -3322,7 +3333,9 @@
                         "name": "texture_binary_data",
                         "data_type": "UnsignedCharacter",
                         "is_vec": true,
-                        "size": "texture_binary_data_size.value as usize * 4usize"
+                        "size": "texture_binary_data_size.value as usize * 4usize",
+                        "data_type1": "UncompressedBoolArray",
+                        "vbr1": "texture_binary_data_size.value * 32"
                     },
                     {
                         "name": "last_integer_used_bit_number",
@@ -3366,6 +3379,7 @@
                         "data_type": "FloatAsBytes",
                         "is_vec": true,
                         "size": "texture_parameters_size.value",
+                        "comment": "pairs of U,V texture coordinates",
                         "on_set1": "let _ = texture_parameters.iter().map(|tp| if tp.value < 0.0f32 || tp.value > 1.0f32 { return Err(std::io::Error::from(std::io::ErrorKind::InvalidData)); });",
                         "a": "below fails on Subdiv_Car_compr.prc",
                         "on_set2": "for i in 0..texture_parameters.len() { let tp = texture_parameters[i]; if tp.value.is_nan()/*tp.value < 0.0f32 || tp.value > 1.0f32*/ { return Err(std::io::Error::other(\"tp contains NaNs\")); }}"
@@ -3379,8 +3393,8 @@
                 "bug": "https://github.com/pdf-association/pdf-issues/issues/540",
                 "bug": "https://github.com/pdf-association/pdf-issues/issues/727",
                 "debug": false,
-                "on_enter": "_ctx.t3dc.enter()",
-                "on_leave": "_ctx.t3dc.leave()",
+                "on_enter": "_ctx.set_fpu();_ctx.t3dc.enter()",
+                "on_leave": "_ctx.t3dc.leave();_ctx.restore_fpu()",
                 "fields": [
                     {
                         "name": "id",
@@ -3440,22 +3454,21 @@
                         "data_type": "UncompressedBoolArray",
                         "vbr": "reference_array_size.value",
                         "debug": false,
-                        "on_setUNUSED": "debug!(\"number_of_referenced_points:{}\", _ctx.t3dc.number_of_referenced_points(&point_is_reference_array.a));\ndebug!(\"{}point_is_reference_array: {}\", indent::get(), format(&point_is_reference_array.a))"
+                        "on_setUNUSED": "debug!(\"number_of_reference_points:{}\", _ctx.t3dc.number_of_reference_points(&point_is_reference_array.a));\ndebug!(\"{}point_is_reference_array: {}\", indent::get(), format(&point_is_reference_array.a))"
                     },
                     {
                         "name": "point_reference_array",
                         "data_type": "CompressedIndiceArrayWithoutBit",
-                        "vbr": "_ctx.t3dc.number_of_referenced_points(&point_is_reference_array.a) > 3",
+                        "vbr": "_ctx.t3dc.number_of_reference_points(&point_is_reference_array.a) > 3",
                         "bug": "https://github.com/pdf-association/pdf-issues/issues/427",
                         "comment": "in this case, the boolean value which indicates whether the character array is compressed is not stored. Its value is implicit and set to number_of_reference_points > 3",
-                        "on_set": "prc_gen_assert!(_ctx.t3dc.number_of_referenced_points(&point_is_reference_array.a) as usize == point_reference_array.a.len())",
+                        "on_set": "prc_gen_assert!(_ctx.t3dc.number_of_reference_points(&point_is_reference_array.a) as usize == point_reference_array.a.len())",
                         "debug": false
                     },
                     {
                         "name": "must_recalculate_normals",
                         "data_type": "Boolean",
                         "debug": false,
-                        "on_set": "_ctx.t3dc.get_points(&origin_array, &point_array.a, tolerance.value, &point_is_reference_array.a, &point_reference_array.a, &edge_status_array.a, &triangle_face_array.a)",
                         "comment": "see also must_calculate_normals"
                     },
                     {
@@ -3470,7 +3483,7 @@
                         "data_type": "Double",
                         "condition_rust": "!!self.must_recalculate_normals",
                         "debug": false,
-                        "comment": "definition similar to VRML"
+                        "comment": "definition similar to VRML: the angle between surface normals on adjacent polygons"
                     },
                     {
                         "name": "normal_recalculation_flags",
@@ -3505,6 +3518,7 @@
                         "vbr": "normal_angle_number_of_bits.value as u8",
                         "vbr_spec": "16 as u8",
                         "condition_rust": "!self.must_recalculate_normals",
+                        "comment": "Spherical coordinates of normals, pairs of <theta, phi> angles in radians.",
                         "debug": false
                     },
                     {
@@ -3512,11 +3526,13 @@
                         "data_type": "UncompressedBoolArray",
                         "vbr": "_ctx.t3dc.number_of_faces_stored_in_mesh(&triangle_face_array.a)",
                         "condition_rust": "!self.must_recalculate_normals",
+                        "comment": "Is true if the corresponding face is planar. A face is a group of triangles.",
                         "on_setUNUSED": "if !must_recalculate_normals { debug!(\"{}is_face_planar: {}\", indent::get(), format(&is_face_planar.a)); }"
                     },
                     {
                         "name": "is_point_color",
                         "data_type": "Boolean",
+                        "comment": "Is true if there is at least one face with point color.",
                         "debug": false
                     },
                     {
@@ -3524,6 +3540,8 @@
                         "data_type": "UncompressedBoolArray",
                         "vbr": "if !has_faces.value { 1 } else { _ctx.t3dc.number_of_faces_stored_in_mesh(&triangle_face_array.a) }",
                         "condition_rust": "!!self.is_point_color",
+                        "comment": "TRUE if corresponding face has point color. The size of this array correspond to number of face stored in the mesh.",
+                        "bug": "https://github.com/pdf-association/pdf-issues/issues/833",
                         "on_setUNUSED": "if !!is_point_color { debug!(\"{}is_point_color_on_face: {}\", indent::get(), format(&is_point_color_on_face.a)); }"
                     },
                     {
@@ -3531,7 +3549,6 @@
                         "data_type": "CharacterArray",
                         "vbr": "8",
                         "condition_rust": "!!self.is_point_color",
-                        "on_set": "_ctx.t3dc.on_point_color(&point_color_array.a)",
                         "comment": "point_color_array describes colors on vertices for each triangle. For each triangle vertex with point color, 5 characters are stored. The first character describe if the vertex has got RGB or RGBA components. Then 4 components are used to stored R, G, B, and alpha.",
                         "debug": false
                     },
@@ -3545,6 +3562,7 @@
                         "data_type": "UncompressedBoolArray",
                         "vbr": "if !has_faces.value { 1 } else { _ctx.t3dc.number_of_faces_stored_in_mesh(&triangle_face_array.a) }",
                         "condition_rust": "!!self.is_multiple_line_attribute",
+                        "bug": "https://github.com/pdf-association/pdf-issues/issues/833",
                         "on_setUNUSED": "debug!(\"{}is_multiple_line_attribute_on_face: {}\", indent::get(), format(&is_multiple_line_attribute_on_face.a))"
                     },
                     {
@@ -3574,8 +3592,9 @@
                     {
                         "name": "face_has_texture",
                         "data_type": "UncompressedBoolArray",
-                        "vbr": "_ctx.t3dc.number_of_faces_stored_in_mesh(&triangle_face_array.a)",
+                        "vbr": "if !has_faces.value { 1 } else { _ctx.t3dc.number_of_faces_stored_in_mesh(&triangle_face_array.a) }",
                         "condition_rust": "!self.no_texture && !self.all_faces_have_texture.value",
+                        "bug": "https://github.com/pdf-association/pdf-issues/issues/833",
                         "on_setUNUSED": "debug!(\"{}face_has_texture: {}\", indent::get(), format(&face_has_texture.a))"
                     },
                     {
@@ -3593,6 +3612,7 @@
                 ]
             },
             "PRC_TYPE_TESS": {
+                "on_leave": "if let PRC_TYPE_TESS_idConcrete::tess_markup(m) = &id_concrete {m.decode()?;}",
                 "fields": [
                     {
                         "name": "id",
@@ -7592,6 +7612,7 @@
             },
             "UncompressedFileHeader": {
                 "byte_aligned": true,
+                "comment": "Once the header is loaded from the binary PRC file, the second step is to read structures that are located at offsets. Third step is to decompress these arrays into sections. Fourth is to parse them. Fifth is to decompress compressed tessellation and B-rep objects.",
                 "fields": [
                     {
                         "name": "magic",
