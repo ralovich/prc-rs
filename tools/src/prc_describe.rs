@@ -65,6 +65,7 @@ fn main() -> ExitCode {
         || (!args.gl && !args.tr && !args.te && !args.ge && !args.ex && !args.sc && !args.mf);
 
     let fname = args.fname.into_os_string().into_string().unwrap();
+    let fname = prc::test_common::resolve_env_var1(fname);
 
     let mut verbose: bool = false;
     let stdout = std::io::stdout();
@@ -95,6 +96,7 @@ fn main() -> ExitCode {
         schema: args.sc,
         modelfile: args.mf,
         dump_attachments: args.dump,
+        decompress_tess_brep: false,
     };
     trace!("{:#?}", opts);
 

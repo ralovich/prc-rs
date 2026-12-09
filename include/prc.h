@@ -13,11 +13,11 @@
 extern "C" {
 #endif
 
-#define PRC_LIBPRC_VERSION 0.3.0
+#define PRC_LIBPRC_VERSION 0.3.1
 #define PRC_LIBPRC_VER_MAJOR 0
 #define PRC_LIBPRC_VER_MINOR 3
-#define PRC_LIBPRC_VER_PATCH 0
-#define PRC_LIBPRC_JSON_SCHEMA_VERSION 20261028
+#define PRC_LIBPRC_VER_PATCH 1
+#define PRC_LIBPRC_JSON_SCHEMA_VERSION 20261106
 
   //! Function pointer to caller defined memory allocator. Memory allocated
   //! by this function needs to be released by the caller with a matching

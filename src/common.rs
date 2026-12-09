@@ -11,8 +11,9 @@
 use crate::builtin::*;
 use crate::constants::*;
 use crate::prc_gen::*;
+use crate::prc_gen_test::{Aabb, BBox};
 use crate::schema::SchemaEvaluator;
-use crate::tess_3d_compressed::Tess3dCompressed;
+use crate::tess_3d_compressed::{Tess3dCompressedDecompressor, Tess3dCompressedParsingState};
 use crate::tess_3d_wire::Tess3dWire;
 use crate::{LIBPRC_JSON_SCHEMA_VERSION, compressed_nurbs, indent};
 use bitstream_io::BitReader;
@@ -26,6 +27,7 @@ use std::io::Write;
 use std::io::{Cursor, SeekFrom};
 use std::path::Path;
 
+/// Name of the calling function as a static str.
 #[macro_export]
 macro_rules! function {
     () => {{
@@ -38,6 +40,30 @@ macro_rules! function {
     }};
 }
 
+fn asciify(bytes: &[u8]) -> std::string::String {
+    let mut ret = std::string::String::new();
+    for &b in bytes {
+        ret.push(if b.is_ascii() && !b.is_ascii_control() {
+            char::from(b)
+        } else {
+            '.'
+        });
+    }
+    ret
+}
+pub fn pretty_print_id(uuid: &crate::prc_gen::UncompressedUniqueId) -> std::string::String {
+    format!(
+        "{:#010x} {:#010x} {:#010x} {:#010x} {} {} {} {}",
+        uuid.unique_id[0].value,
+        uuid.unique_id[1].value,
+        uuid.unique_id[2].value,
+        uuid.unique_id[3].value,
+        asciify(&uuid.unique_id[0].value.to_le_bytes()),
+        asciify(&uuid.unique_id[1].value.to_le_bytes()),
+        asciify(&uuid.unique_id[2].value.to_le_bytes()),
+        asciify(&uuid.unique_id[3].value.to_le_bytes()),
+    )
+}
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct ParsedPrcFileStructure {
     pub uuid: [u32; 4],
@@ -62,6 +88,7 @@ pub struct ParsedSections {
     pub fsi: Vec<ParsedPrcFileStructure>,
     pub mf_schema: Schema,
     pub mf: PRC_TYPE_ASM_ModelFile,
+    pub num_schemas: usize,
 }
 
 /// Flags that control parsing and optionally enable dumping attached files.
@@ -77,6 +104,24 @@ pub struct ParsingOptions {
     pub schema: bool,
     pub modelfile: bool,
     pub dump_attachments: bool,
+    pub decompress_tess_brep: bool,
+}
+impl Default for ParsingOptions {
+    fn default() -> Self {
+        ParsingOptions {
+            verbose: true,
+            all: true,
+            globals: true,
+            tree: true,
+            tess: true,
+            geom: true,
+            extgeom: true,
+            schema: true,
+            modelfile: true,
+            dump_attachments: false,
+            decompress_tess_brep: false,
+        }
+    }
 }
 
 /// All information from a parsed PRC. Can be (de-)serialized into e.g. JSON.
@@ -136,6 +181,7 @@ impl ParsedPrc {
         ctx: &mut PrcParsingContext,
         opts: &ParsingOptions,
     ) -> io::Result<()> {
+        debug_time!("{}", function!());
         if self.decompressed_sections.is_none() {
             return Ok(());
         }
@@ -144,12 +190,278 @@ impl ParsedPrc {
             ctx,
             opts,
         )?;
+        info!(
+            "Number of sum global schemas: {}",
+            parsed_sections.num_schemas
+        );
+        info!(
+            "Number of MF schemas: {}",
+            parsed_sections.mf_schema.schemas.len()
+        );
         self.fsi = parsed_sections.fsi;
         self.mf_schema = parsed_sections.mf_schema;
         self.mf = parsed_sections.mf;
         self.decompressed_sections = None;
 
         Ok(())
+    }
+    /// Walk the parsed structures and decompress compressed tessellation and b-rep
+    /// structures to their uncompressed counterpart.
+    pub fn decompress_tess_brep(&mut self, ctx: &mut PrcParsingContext) -> io::Result<()> {
+        debug_time!("{}", function!());
+        for fs in self.fsi.iter_mut() {
+            for tess in fs.tess.tess.iter_mut() {
+                if let PRC_TYPE_TESS_idConcrete::tess_3d_compressed(t3dc) = &mut tess.id_concrete {
+                    // decompress
+                    let mut d = crate::tess_3d_compressed::Tess3dCompressedDecompressor::default();
+                    ctx.set_fpu();
+                    let _t = d.decompress(t3dc.clone())?;
+                    ctx.restore_fpu();
+                    //d.save_obj(ctx.get_file_base_name());
+                    // replace in fsi
+                    if false {
+                        // TODO: once working
+                        tess.id_concrete = PRC_TYPE_TESS_idConcrete::tess_3d(_t);
+                    }
+                }
+            }
+            for tc in fs.geom.exact_geometry.topo_contexts.iter_mut() {
+                for b in tc.bodies.iter_mut() {
+                    if let PRC_TYPE_TOPO_Body_idConcrete::topo_swbc(_swbc) = &mut b.id_concrete {
+                        // TODO: decompress
+                    }
+                    if let PRC_TYPE_TOPO_Body_idConcrete::topo_bdc(_bdc) = &mut b.id_concrete {
+                        // TODO: decompress
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn compute_aabb(&mut self, _ctx: &mut PrcParsingContext) -> BBox {
+        debug_time!("{}", function!());
+        let mut aabb = BBox::default();
+        for fs in self.fsi.iter() {
+            // FIXME: apply transforms, respect visibility
+            for tess in fs.tess.tess.iter() {
+                if let PRC_TYPE_TESS_idConcrete::tess_3d(t) = &tess.id_concrete {
+                    aabb = aabb.union(&t.compute());
+                }
+                if let PRC_TYPE_TESS_idConcrete::tess_3d_wire(w) = &tess.id_concrete {
+                    aabb = aabb.union(&w.compute());
+                }
+                if let PRC_TYPE_TESS_idConcrete::tess_markup(m) = &tess.id_concrete {
+                    aabb = aabb.union(&m.compute());
+                }
+            }
+            for tc in fs.geom.exact_geometry.topo_contexts.iter() {
+                for b in tc.bodies.iter() {
+                    if let PRC_TYPE_TOPO_Body_idConcrete::topo_swb(swb) = &b.id_concrete {
+                        aabb = aabb.union(&swb.compute());
+                    }
+                    if let PRC_TYPE_TOPO_Body_idConcrete::topo_bd(bd) = &b.id_concrete {
+                        aabb = aabb.union(&bd.compute());
+                    }
+                }
+            }
+        }
+        aabb
+    }
+    /// Determine hierarchy, visibility and transforms of various tess, markup and brep
+    /// ProductOccurrences and build a scene purely in terms of tessellated graphics primitives.
+    /// Output should be list of <transform, material, tessellated graphics primitive> tuples
+    /// that can be rendered directly afterward.
+    pub fn build_scene(&self) {
+        let num_fonts = self.fsi.iter().fold(0usize, |acc, fs| {
+            acc + fs.glob.global_data.serialize_help.font_keys_of_font.len()
+        });
+        info!("Number of Fonts: {}", num_fonts);
+        let num_colors = self
+            .fsi
+            .iter()
+            .fold(0usize, |acc, fs| acc + fs.glob.global_data.colors.len());
+        info!("Number of Colors: {}", num_colors);
+        let num_pictures = self
+            .fsi
+            .iter()
+            .fold(0usize, |acc, fs| acc + fs.glob.global_data.pictures.len());
+        info!("Number of Pictures: {}", num_pictures);
+        let num_textures = self
+            .fsi
+            .iter()
+            .fold(0usize, |acc, fs| acc + fs.glob.global_data.textures.len());
+        info!("Number of Textures: {}", num_textures);
+        let num_materials = self
+            .fsi
+            .iter()
+            .fold(0usize, |acc, fs| acc + fs.glob.global_data.materials.len());
+        info!("Number of Materials: {}", num_materials);
+        let num_line_patterns = self.fsi.iter().fold(0usize, |acc, fs| {
+            acc + fs.glob.global_data.line_patterns.len()
+        });
+        info!("Number of Line Patterns: {}", num_line_patterns);
+        let num_styles = self
+            .fsi
+            .iter()
+            .fold(0usize, |acc, fs| acc + fs.glob.global_data.styles.len());
+        info!("Number of Styles: {}", num_styles);
+        let num_fill_patterns = self
+            .fsi
+            .iter()
+            .fold(0usize, |acc, fs| acc + fs.glob.global_data.fills.len());
+        info!("Number of Fill Patterns: {}", num_fill_patterns);
+        let num_coordinate_systems = self
+            .fsi
+            .iter()
+            .fold(0usize, |acc, fs| acc + fs.glob.global_data.ref_coords.len());
+        info!(
+            "Number of Ref. Coordinate Systems: {}",
+            num_coordinate_systems
+        );
+
+        let num_tess = self
+            .fsi
+            .iter()
+            .fold(0usize, |acc, fs| acc + fs.tess.tess.len());
+        info!("Number of Tessellations+Markups: {}", num_tess);
+        let num_breps = self
+            .fsi
+            .iter()
+            .fold(0usize, |acc, fs| acc + fs.geom.count_breps());
+        info!("Number of B-reps: {}", num_breps);
+        info!(
+            "Number of Root PO Tree IDs: {}",
+            self.mf.product_occurrences.len()
+        );
+        for po in self.mf.product_occurrences.iter() {
+            let tree_id = po.root_index.value;
+            let is_active = po.product_occurrence_is_active.value;
+            info!("\t{} {}", tree_id, is_active);
+        }
+        info!("Found Assemblies:");
+        for fs in &self.fsi {
+            for pd in &fs.tree.parts {
+                info!(
+                    "\tPart:{} \"{}\"",
+                    pd.base.base.unique_id.value, pd.base.base.base.entity_name
+                );
+                for ri in &pd.representation_items {
+                    //info!("\t{:?}", ri);
+                    match &ri.data_concrete {
+                        PRC_TYPE_RI_RepresentationItem_dataConcrete::bm(_bm) => {}
+                        PRC_TYPE_RI_RepresentationItem_dataConcrete::pbm(_pbm) => {
+                            info!(
+                                "\t\ttess_ref:{}",
+                                _pbm.item_content.biased_index_tessellation.value as i32 - 1,
+                            );
+                            info!(
+                                "\t\tcs_ref:{}",
+                                _pbm.item_content.biased_index_local_coordinate_system.value as i32
+                                    - 1,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                for m in &pd.markups.linked_items {
+                    if let Some(rd) = &m.content_extended_entity_reference.reference_data {
+                        match &rd.data_concrete {
+                            ReferenceData_dataConcrete::topo_reference(tr) => {
+                                let type_of_ref = tr.type_of_entity.value;
+                                if let Ok(t) = PrcType::try_from(type_of_ref) {
+                                    info!("\tlinked ref_to: {:?}", t);
+                                }
+                                if let Some(atd) = &tr.data {
+                                    let body_id = atd.index_of_body.value;
+                                    let a = atd.index_of_topological_index.value;
+                                    let indices = &atd.indices;
+                                    info!("\t\tbody={} a={} ind={:?}", body_id, a, indices);
+                                }
+                            }
+                            ReferenceData_dataConcrete::non_topo_reference(ntr) => {
+                                let type_of_ref = ntr.type_of_entity.value;
+                                if let Ok(t) = PrcType::try_from(type_of_ref) {
+                                    info!("\tlinked ref_to: {:?}", t);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    //let mut type_of_ref = m.content_extended_entity_reference.reference_data.unwrap().data_concrete
+                    //info!("\t{:?}", m);
+                }
+                for m in &pd.markups.leaders {
+                    info!(
+                        "\t{:?} tess_ref:{}",
+                        "leader", m.biased_index_tessellation.value
+                    );
+                }
+                for m in &pd.markups.markups {
+                    info!(
+                        "\t{:?} tess_ref:{}",
+                        "markup", m.biased_index_tessellation.value
+                    );
+                }
+                for m in &pd.markups.annotation_entities {
+                    info!("\t{:?}", "annot");
+                    match &m.data_concrete {
+                        AnnotationEntity_dataConcrete::ai(_ai) => {}
+                        AnnotationEntity_dataConcrete::ans(_ans) => {}
+                        AnnotationEntity_dataConcrete::ar(_ar) => {}
+                        _ => {}
+                    }
+                }
+            }
+            for po in &fs.tree.products {
+                info!(
+                    "\tPO:{} \"{}\"",
+                    po.base.base.unique_id.value, po.base.base.base.entity_name
+                );
+                if let PRC_TYPE_ASM_ProductOccurrence_locationConcrete::ct(_t) =
+                    &po.location_concrete
+                {
+                    info!("\t\tCT");
+                }
+                if let PRC_TYPE_ASM_ProductOccurrence_locationConcrete::gt(_t) =
+                    &po.location_concrete
+                {
+                    info!("\t\tGT");
+                }
+                info!(
+                    "\t\tpart_ref:{} po_ref:{}",
+                    po.references_product_occurrence.biased_index_part.value as i32 - 1,
+                    po.references_product_occurrence
+                        .biased_index_prototype
+                        .value as i32
+                        - 1
+                );
+                for i in &po.references_product_occurrence.index_child_occurrence {
+                    info!("\t\tchild_ref:{:?}", i.value);
+                }
+                for i in &po.entity_reference {
+                    if let Some(ref_data) = &i.content_entity_reference.reference_data {
+                        match &ref_data.data_concrete {
+                            ReferenceData_dataConcrete::topo_reference(r) => {
+                                info!(
+                                    "\t\tref:{:?} {:?}",
+                                    PrcType::try_from(r.type_of_entity.value),
+                                    r
+                                );
+                            }
+                            ReferenceData_dataConcrete::non_topo_reference(r) => {
+                                info!(
+                                    "\t\tref:{:?} {:?}",
+                                    PrcType::try_from(r.type_of_entity.value),
+                                    r
+                                );
+                            }
+                            ReferenceData_dataConcrete::Invalid(_u) => {}
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -166,17 +478,24 @@ impl std::fmt::Display for StructInfo {
 /// Accumulates state during parsing.
 #[derive(Default, Clone)]
 pub struct PrcParsingContext {
-    pub file_base_name: std::string::String,
-    pub authoring_version: u32,
-    pub num_fsi: usize,
+    // helpers during parsing
+    /// for improved logging
+    file_base_name: std::string::String,
+    /// required in many places during parsing
+    authoring_version: u32,
+    /// required by ModelFile during parsing
+    num_fsi: usize,
+    /// for detailed logging
+    struct_stats: std::collections::BTreeMap<std::string::String, StructInfo>,
+    fpu_cw: u16,
 
+    // current state
+    /// current schema evaluator
+    pub se: SchemaEvaluator,
     pub current_name: std::string::String,
     pub layer_index: u32,
     pub index_of_line_style: u32,
     pub behavior_bit_field: u16,
-    pub se: SchemaEvaluator,
-
-    struct_stats: std::collections::BTreeMap<std::string::String, StructInfo>,
 
     //pub is_an_iso_face: bool, // ContentCompressedFace
     pub ContentCurve_is_3d_flag: bool,
@@ -237,22 +556,24 @@ pub struct PrcParsingContext {
     /// Whether the parser is progressing within a PRC_TYPE_TESS_3D_Wire struct?
     TESS_3D_Wire_inside: bool,
     pub t3dw: Tess3dWire,
-    pub t3dc: Tess3dCompressed,
+    pub t3dc: Tess3dCompressedParsingState,
+    pub t3dc2: Tess3dCompressedDecompressor, // FIXME this member is not needed to be stored here and my be crated on the fly
 
     ContentCompressedFace_owner_is_an_iso_face: Option<bool>,
 }
 impl PrcParsingContext {
+    pub fn get_file_base_name(&self) -> &std::string::String {
+        &self.file_base_name
+    }
     pub fn set_authoring_version(&mut self, authoring_version: u32) {
         self.authoring_version = authoring_version;
     }
-    /// required in many places during parsing
     pub fn get_authoring_version(&self) -> u32 {
         self.authoring_version
     }
     pub fn set_num_fsi(&mut self, num_fsi: usize) {
         self.num_fsi = num_fsi;
     }
-    /// required by ModelFile during parsing
     pub fn get_num_fsi(&self) -> usize {
         self.num_fsi
     }
@@ -377,17 +698,17 @@ impl PrcParsingContext {
     pub fn push_face_type(&mut self, cet: CompressedEntityType) {
         let _id = cet.value;
         self.current_face_type.push(cet);
-        warn!("Pushing face {:?} [{}]", cet, self.current_face_type.len());
+        debug!("Pushing face {:?} [{}]", cet, self.current_face_type.len());
     }
     pub fn pop_face_type(&mut self) {
         assert!(!self.current_face_type.is_empty());
         let face = self.current_face_type[self.current_face_type.len() - 1];
         self.current_face_type.pop();
         if self.current_face_type.is_empty() {
-            warn!("Popping face {:?}, NO new top! [0]", face);
+            debug!("Popping face {:?}, NO new top! [0]", face);
         } else {
             let new_top = self.current_face_type[self.current_face_type.len() - 1];
-            warn!(
+            debug!(
                 "Popping face {:?}, new top is {:?} [{}]",
                 face,
                 new_top,
@@ -471,7 +792,7 @@ impl PrcParsingContext {
     pub fn set_curve_trimming_face(&mut self, on: bool) {
         let prev = self.curve_trimming_face;
         self.curve_trimming_face = on;
-        warn!(
+        debug!(
             "SetCurveTrimmingFace {} -> {}",
             prev, self.curve_trimming_face
         )
@@ -649,13 +970,32 @@ impl PrcParsingContext {
         debug_time!("load_prc");
 
         let file_size_bytes = bytes.len();
-        debug!("given {} bytes", file_size_bytes);
+        info!(
+            "Given {} bytes from \"{}\".",
+            file_size_bytes, file_base_name
+        );
         let mut mem_reader: Cursor<_> = Cursor::new(bytes);
 
         let header = UncompressedFileHeader::from_reader(&mut mem_reader, self)?;
+        info!(
+            "Version for reading: {}",
+            header.minimal_version_for_read.value
+        );
+        info!("Authoring version: {}", header.authoring_version.value);
+        info!("Number of file sections: {}", header.num_file_structs.value);
+        info!("num_uncompr_files: {}", header.num_uncompr_files.value);
+        info!(
+            "app_id:  {}",
+            pretty_print_id(&header.unique_id_application)
+        );
+        info!("file_id: {}", pretty_print_id(&header.unique_id_file));
+        for (i, fsi) in header.ufsd.iter().enumerate() {
+            info!("fs[{}]id: {}", i, pretty_print_id(&fsi.unique_id));
+        }
         if opts.dump_attachments {
             for (j, file) in header.uncompressed_files.iter().enumerate() {
                 let file_name = format!("{}_uncompressed_files_{:03}.bin", file_base_name, j);
+                info!("Dumping attachment: \"{}\".", file_name);
                 let mut f = std::fs::File::create(file_name)?;
                 f.write_all(file.block.a.as_slice())?;
             }
@@ -664,11 +1004,23 @@ impl PrcParsingContext {
         self.file_base_name = file_base_name.to_owned();
         self.authoring_version = header.authoring_version.value;
         self.num_fsi = header.ufsd.len();
-        let mut parsed =
-            header.decompress_sections(&mut mem_reader, self, file_size_bytes, opts)?;
+        let mut parsed = header.decompress_sections(&mut mem_reader, file_size_bytes, opts)?;
 
         if parse {
             parsed.parse_decompressed(&mut *self, opts)?;
+
+            let mut sum_files = 0;
+            for fsi in &parsed.fsi {
+                sum_files += fsi.header.files.len();
+            }
+            info!("sum files: {}", sum_files);
+
+            let decompress: bool = opts.decompress_tess_brep;
+            if decompress {
+                parsed.decompress_tess_brep(&mut *self)?;
+            }
+
+            parsed.build_scene();
         }
 
         for (struct_name, info) in &self.struct_stats {
@@ -683,18 +1035,7 @@ impl PrcParsingContext {
         infname: &std::string::String,
         parse: bool,
     ) -> std::io::Result<ParsedPrc> {
-        let opts: ParsingOptions = ParsingOptions {
-            verbose: true,
-            all: true,
-            globals: true,
-            tree: true,
-            tess: true,
-            geom: true,
-            extgeom: true,
-            schema: true,
-            modelfile: true,
-            dump_attachments: false,
-        };
+        let opts: ParsingOptions = ParsingOptions::default();
 
         let bytes = std::fs::read(infname)?;
         let file_base_name = Path::new(&infname)
@@ -737,6 +1078,8 @@ impl PrcParsingContext {
             .to_owned()
             + "/"
             + Path::new(&outfname).file_stem().unwrap().to_str().unwrap();
+
+        // TODO: apply transforms
 
         let mut exported = 0u32;
         let mut skipped = 0u32;
@@ -906,6 +1249,13 @@ impl PrcParsingContext {
         );
 
         Ok(())
+    }
+    pub fn set_fpu(&mut self) {
+        self.fpu_cw = crate::fpu::set_fpu();
+    }
+    pub fn restore_fpu(&mut self) {
+        crate::fpu::restore_fpu(self.fpu_cw);
+        self.fpu_cw = 0;
     }
 }
 
@@ -1167,18 +1517,7 @@ mod tests {
         .unwrap();
         assert_eq!(bytes_external.len(), 24535usize);
 
-        let opts: ParsingOptions = ParsingOptions {
-            verbose: true,
-            all: true,
-            globals: true,
-            tree: true,
-            tess: true,
-            geom: true,
-            extgeom: true,
-            schema: true,
-            modelfile: true,
-            dump_attachments: false,
-        };
+        let opts: ParsingOptions = ParsingOptions::default();
 
         let parsed = prc_describe(&bytes_external, "pmi_sample.stream-23.prc", &opts);
         assert!(parsed.is_ok());
@@ -1207,16 +1546,8 @@ mod tests {
         .unwrap();
         assert_eq!(bytes_external.len(), 427862usize);
         let opts: ParsingOptions = ParsingOptions {
-            verbose: true,
-            all: true,
-            globals: true,
-            tree: true,
-            tess: true,
-            geom: true,
-            extgeom: true,
-            schema: true,
-            modelfile: true,
-            dump_attachments: false,
+            decompress_tess_brep: true,
+            ..Default::default()
         };
         let parsed = prc_describe(&bytes_external, "3D-PDF-Sample-School.stream-48.prc", &opts);
         assert!(parsed.is_ok());
@@ -1359,18 +1690,7 @@ mod tests {
             127, 142, 67, 136, 21, 175, 80, 215, 196, 154, 180, 249, 223, 31, 49, 45, 15, 200, 218,
             224, 98, 64, 0, 0, 129, 232, 34, 248,
         ];
-        let opts: ParsingOptions = ParsingOptions {
-            verbose: true,
-            all: true,
-            globals: true,
-            tree: true,
-            tess: true,
-            geom: true,
-            extgeom: true,
-            schema: true,
-            modelfile: true,
-            dump_attachments: false,
-        };
+        let opts: ParsingOptions = ParsingOptions::default();
         let parsed = prc_describe(&bytes, &file_name, &opts);
         assert!(parsed.is_err());
     }
@@ -1401,18 +1721,7 @@ mod tests {
 
             let bytes = std::fs::read(test_case).unwrap();
             let mut ctx: PrcParsingContext = Default::default();
-            let opts: ParsingOptions = ParsingOptions {
-                verbose: true,
-                all: true,
-                globals: true,
-                tree: true,
-                tess: true,
-                geom: true,
-                extgeom: true,
-                schema: true,
-                modelfile: true,
-                dump_attachments: false,
-            };
+            let opts: ParsingOptions = ParsingOptions::default();
             let parsed = ctx.load_prc(&bytes, &file_base_name, true, &opts).unwrap();
             //println!("{:#?}", prc);
 
