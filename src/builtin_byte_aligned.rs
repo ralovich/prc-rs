@@ -10,8 +10,6 @@ use crate::common::{
     DecompressedSections, ParsedPrc, ParsedPrcFileStructure, ParsingOptions, PrcParsingContext,
 };
 use crate::constants::PrcSectionKind;
-use crate::decompress::{compress, decompress};
-use crate::io_check_limit;
 use crate::prc_gen::{
     PRC_TYPE_ASM_FileStructureExtraGeometry, PRC_TYPE_ASM_FileStructureGeometry,
     PRC_TYPE_ASM_FileStructureGlobals, PRC_TYPE_ASM_FileStructureTessellation,
@@ -19,6 +17,8 @@ use crate::prc_gen::{
     UncompressedFileHeader, UncompressedFileStructureDescription, UncompressedFileStructureHeader,
     UncompressedUniqueId,
 };
+use crate::zlib::{compress, decompress};
+use crate::{function, io_check_limit};
 use bitstream_io::{BitReader, BitWrite, BitWriter};
 use log::{debug, info, trace, warn};
 use measure_time::debug_time;
@@ -79,26 +79,13 @@ impl UncompressedUniqueId {
 }
 
 impl UncompressedFileHeader {
-    /// Once the header is loaded from the binary PRC file, the second step is to read structures
-    /// that are located at offsets. Third step is to decompress these sections. Fourth is to parse
-    /// them.
-    /// Results are stored in ctx.prc_parsed.
     pub fn decompress_sections<R: Read + Seek>(
         &self,
         rdr: &mut R,
-        ctx: &mut PrcParsingContext,
-        //file_base_name: &String,
         file_size_bytes: usize,
         opts: &ParsingOptions,
     ) -> std::io::Result<ParsedPrc> {
-        info!(
-            "Version for reading: {}",
-            self.minimal_version_for_read.value
-        );
-        info!("Authoring version: {}", self.authoring_version.value);
-        info!("Number of file sections: {}", self.num_file_structs.value);
-        info!("num_uncompr_files: {}", self.num_uncompr_files.value);
-
+        debug_time!("{}", function!());
         // decompress arrays
         let mut mf_decompressed: Vec<u8> = Vec::new();
         if opts.all || opts.modelfile {
@@ -212,14 +199,6 @@ impl UncompressedFileHeader {
             }
         }
 
-        let mut sum_files = 0;
-        for sdi in &sections_decompressed {
-            let mut r_head = Cursor::new(sdi[PrcSectionKind::Header as usize].as_slice());
-            let head = UncompressedFileStructureHeader::from_reader(&mut r_head, ctx)?;
-            sum_files += head.files.len();
-        }
-        info!("sum files: {}", sum_files);
-
         Ok(ParsedPrc {
             verread: self.minimal_version_for_read.value,
             verauth: self.authoring_version.value,
@@ -268,7 +247,7 @@ impl UncompressedFileHeader {
         ctx: &mut PrcParsingContext,
         opts: &ParsingOptions,
     ) -> std::io::Result<crate::common::ParsedSections> {
-        let mut num_schemas = 0;
+        let mut num_schemas: usize = 0;
         let sections_decompressed = &decompressed_sections.sections_decompressed;
         let mut noctx: PrcParsingContext = Default::default();
 
@@ -300,8 +279,12 @@ impl UncompressedFileHeader {
                 if opts.dump_attachments {
                     let file_name = format!(
                         "{}_fsi_{:03}_attachment_{:03}{}",
-                        ctx.file_base_name, i, j, ext
+                        ctx.get_file_base_name(),
+                        i,
+                        j,
+                        ext
                     );
+                    info!("Dumping attachment: \"{}\".", file_name);
                     let mut f = std::fs::File::create(file_name)?;
                     f.write_all(file.block.a.as_slice())?;
                 }
@@ -312,7 +295,7 @@ impl UncompressedFileHeader {
                 ENDIAN,
             );
             let schema = crate::prc_gen::Schema::from_reader(&mut r_glob, &mut noctx)?;
-            num_schemas += schema.schemas.len() as u32;
+            num_schemas += schema.schemas.len();
             ctx.se = crate::schema::SchemaEvaluator::new(&schema.schemas);
             let mut glob = Default::default();
             if opts.all || opts.globals {
@@ -406,7 +389,7 @@ impl UncompressedFileHeader {
             });
             debug!("--fsi[{}] len={} ENDOK--", i, sections_decompressed.len());
         }
-        info!("Number of sum global schemas: {}", num_schemas);
+
         let mut mf_schema: Schema = Default::default();
         let mut mf: PRC_TYPE_ASM_ModelFile = Default::default();
         if opts.all || opts.modelfile {
@@ -422,7 +405,7 @@ impl UncompressedFileHeader {
 
             let mut r_mf = BitReader::endian(Cursor::new(bytes), ENDIAN);
             mf_schema = crate::prc_gen::Schema::from_reader(&mut r_mf, &mut noctx)?;
-            info!("Number of MF schemas: {}", mf_schema.schemas.len());
+
             ctx.se = crate::schema::SchemaEvaluator::new(&mf_schema.schemas);
 
             let id = "ModelFile";
@@ -437,7 +420,12 @@ impl UncompressedFileHeader {
             );
         }
 
-        Ok(crate::common::ParsedSections { fsi, mf_schema, mf })
+        Ok(crate::common::ParsedSections {
+            fsi,
+            mf_schema,
+            mf,
+            num_schemas,
+        })
     }
 
     /// ParsedPrc -> UncompressedFileHeader

@@ -13,15 +13,15 @@
 - [x] Huffman (de)coding
 - [x] parsing compressed arrays
 - [x] parsing PRC_TYPE_TESS_3D_Compressed
-- [ ] decompression of PRC_TYPE_TESS_3D_Compressed: vertices, normals and triangles
-- [ ] decompression of PRC_TYPE_TESS_3D_Compressed: color data
-- [ ] decompression of PRC_TYPE_TESS_3D_Compressed: texture coordinates
+- [x] decompression of PRC_TYPE_TESS_3D_Compressed: vertices, normals and triangles
+- [x] decompression of PRC_TYPE_TESS_3D_Compressed: color data
+- [x] decompression of PRC_TYPE_TESS_3D_Compressed: texture coordinates
 - [x] parsing compressed NURBS
 - [x] parsing AnaFaceTrimLoop
 - [x] parsing VertexColors
 - [x] parsing PRC_TYPE_SURF_Blend03
 - [x] parsing markup data
-- [ ] decoding markup data
+- [x] decoding markup data
 - [ ] decompression of compressed B-rep
 - [ ] B-rep tessellation
 - [x] C API for parsing/reading
