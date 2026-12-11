@@ -59,7 +59,7 @@ int rv = prc_parse_to_json(prc.size(),
 use prc;
 
 let prc: Vec<u8> = ...; // raw bytes from a PRC file
-let opts: prc::common::ParsingOptions {...};
+let opts: prc::common::ParsingOptions::default();
 if let Ok(parsed_prc) = prc::common::prc_describe(&prc, "file-base-name.prc", &opts) {
   let json = serde_json::to_string(&parsed_prc)?;
 }
