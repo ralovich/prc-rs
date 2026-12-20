@@ -18,8 +18,8 @@ mod compressed_nurbs;
 pub mod constants;
 #[cfg(not(fuzzing))]
 mod constants;
-mod decompress;
 mod double;
+mod fpu;
 mod huffman;
 mod indent;
 #[cfg(fuzzing)]
@@ -31,14 +31,16 @@ pub mod prc_gen;
 #[cfg(not(fuzzing))]
 mod prc_gen;
 mod prc_gen_test;
+mod ren_prim;
 mod schema;
 mod tess_3d_compressed;
 mod tess_3d_wire;
 #[cfg(fuzzing)]
 pub mod test_common;
 #[cfg(not(fuzzing))]
-mod test_common;
+pub mod test_common;
 mod vec3;
+mod zlib;
 
 /// Library/crate version.
 #[allow(unused)]
@@ -52,4 +54,4 @@ pub const LIBPRC_VERSION_PATCH: &str = env!("CARGO_PKG_VERSION_PATCH");
 /// Version of the PRC specification implemented.
 pub const LIBPRC_PRC_SPEC_VERSION: u32 = 8137;
 /// Version of the JSON representation.
-pub const LIBPRC_JSON_SCHEMA_VERSION: u32 = 20261028;
+pub const LIBPRC_JSON_SCHEMA_VERSION: u32 = 20261106;
