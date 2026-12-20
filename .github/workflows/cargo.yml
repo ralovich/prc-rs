@@ -124,7 +124,7 @@ jobs:
     - name: Archive testing logs
       uses: actions/upload-artifact@v7
       with:
-        name: testing-logs-${{runner.os}}
+        name: testing-logs-${{runner.arch}}-${{runner.os}}
         path: |
           testdata/prc-db/prcs/globals_rs
           testdata/prc-db/prcs/tree_rs
