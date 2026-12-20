@@ -73,7 +73,13 @@ if let Ok(parsed_prc) = prc::common::prc_describe(&prc, "file-base-name.prc", &o
 
 `prc` is licensed under the MIT License - see the `LICENSE` file for details.
 
+## Funding
+
+`prc` is [donationware](http://en.wikipedia.org/wiki/Donationware) and depends on your sponsorship. If you are using `prc` and you like it, we would be happy if you donate an amount of your choice. This way, you support the maintainer's efforts and encourage the development of new versions.
+
 For commercial support and consulting reach out to the main author, Kristóf Ralovich.
+
+[![Donate to prc](https://www.paypalobjects.com/en_US/i/btn/btn_donateCC_LG.gif)](https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=B4AWQUT3B3YYN)
 
 ## PRC Documentation
 
